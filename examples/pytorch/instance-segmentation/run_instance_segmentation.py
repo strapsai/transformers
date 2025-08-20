@@ -120,22 +120,40 @@ def augment_and_transform_batch(
         "class_labels": [],
     }
 
+    # print("semantic_class_to_id:", examples["semantic_class_to_id"][0])
+    # print("unique values in annotation:", np.unique(np.array(examples["annotation"][0])))
+    # print("label2id after processing:", image_processor.label2id if hasattr(image_processor, 'label2id') else "Not available")
+
+
     for pil_image, pil_annotation in zip(examples["image"], examples["annotation"]):
         image = np.array(pil_image)
-        semantic_and_instance_masks = np.array(pil_annotation)[..., :2]
+        # semantic_and_instance_masks = np.array(pil_annotation)[..., :2]
+        # semantic_and_instance_masks = np.array(pil_annotation)
+        annotation_mask = np.array(pil_annotation)
 
         # Apply augmentations
-        output = transform(image=image, mask=semantic_and_instance_masks)
+        output = transform(image=image, mask=annotation_mask)
 
         aug_image = output["image"]
-        aug_semantic_and_instance_masks = output["mask"]
-        aug_instance_mask = aug_semantic_and_instance_masks[..., 1]
+        # aug_semantic_and_instance_masks = output["mask"]
+        aug_annotation_mask = output["mask"]
+        # For binary segmentation, the annotation mask IS the instance mask
+        aug_instance_mask = aug_annotation_mask
+        # aug_instance_mask = aug_semantic_and_instance_masks[..., 1]
 
-        # Create mapping from instance id to semantic id
-        unique_semantic_id_instance_id_pairs = np.unique(aug_semantic_and_instance_masks.reshape(-1, 2), axis=0)
-        instance_id_to_semantic_id = {
-            instance_id: semantic_id for semantic_id, instance_id in unique_semantic_id_instance_id_pairs
-        }
+        # # Create mapping from instance id to semantic id
+        # unique_semantic_id_instance_id_pairs = np.unique(aug_semantic_and_instance_masks.reshape(-1, 2), axis=0)
+        # instance_id_to_semantic_id = {
+        #     instance_id: semantic_id for semantic_id, instance_id in unique_semantic_id_instance_id_pairs
+        # }
+
+        unique_values = np.unique(aug_instance_mask)
+        instance_id_to_semantic_id = {}
+        for instance_id in unique_values:
+            if instance_id == 0:
+                instance_id_to_semantic_id[instance_id] = 0  # person class
+            else:
+                instance_id_to_semantic_id[instance_id] = instance_id  # background or other classes
 
         # Apply the image processor transformations: resizing, rescaling, normalization
         model_inputs = image_processor(
@@ -428,10 +446,10 @@ def main():
             A.HorizontalFlip(p=0.5),
             A.RandomBrightnessContrast(p=0.5),
             A.HueSaturationValue(p=0.1),
-        ],
+        ], is_check_shapes=False,
     )
     validation_transform = A.Compose(
-        [A.NoOp()],
+        [A.NoOp()], is_check_shapes=False,
     )
 
     # Make transform functions for batch and apply for dataset splits
