@@ -112,7 +112,7 @@ class Arguments:
 
 
 def augment_and_transform_batch(
-    examples: Mapping[str, Any], transform: A.Compose, image_processor: AutoImageProcessor
+    examples: Mapping[str, Any], transform: A.Compose, image_processor: AutoImageProcessor, person_label_id: int
 ) -> BatchFeature:
     batch = {
         "pixel_values": [],
@@ -127,33 +127,26 @@ def augment_and_transform_batch(
 
     for pil_image, pil_annotation in zip(examples["image"], examples["annotation"]):
         image = np.array(pil_image)
-        # semantic_and_instance_masks = np.array(pil_annotation)[..., :2]
-        # semantic_and_instance_masks = np.array(pil_annotation)
         annotation_mask = np.array(pil_annotation)
+
+        # Force masks to be binary {0,1}
+        if annotation_mask.ndim == 3:
+            annotation_mask = annotation_mask[..., 0]
+        annotation_mask = (annotation_mask > 0).astype(np.uint8)
 
         # Apply augmentations
         output = transform(image=image, mask=annotation_mask)
 
         aug_image = output["image"]
-        # aug_semantic_and_instance_masks = output["mask"]
-        aug_annotation_mask = output["mask"]
-        # For binary segmentation, the annotation mask IS the instance mask
-        aug_instance_mask = aug_annotation_mask
-        # aug_instance_mask = aug_semantic_and_instance_masks[..., 1]
+        aug_instance_mask = output["mask"].astype(np.uint8)
 
-        # # Create mapping from instance id to semantic id
-        # unique_semantic_id_instance_id_pairs = np.unique(aug_semantic_and_instance_masks.reshape(-1, 2), axis=0)
-        # instance_id_to_semantic_id = {
-        #     instance_id: semantic_id for semantic_id, instance_id in unique_semantic_id_instance_id_pairs
-        # }
-
+        # Map only foreground instances to the 'person' class, ignore background id 0
         unique_values = np.unique(aug_instance_mask)
         instance_id_to_semantic_id = {}
         for instance_id in unique_values:
-            if instance_id == 0:
-                instance_id_to_semantic_id[instance_id] = 0  # person class
-            else:
-                instance_id_to_semantic_id[instance_id] = instance_id  # background or other classes
+            if int(instance_id) == 0:
+                continue  # skip background
+            instance_id_to_semantic_id[int(instance_id)] = int(person_label_id)
 
         # Apply the image processor transformations: resizing, rescaling, normalization
         model_inputs = image_processor(
@@ -453,11 +446,23 @@ def main():
     )
 
     # Make transform functions for batch and apply for dataset splits
+    # Determine person label id, accounting for optional label reduction
+    base_person_label_id = label2id.get("person")
+    if base_person_label_id is None:
+        raise ValueError("'person' not found in label2id mapping from the dataset.")
+    person_label_id = base_person_label_id - 1 if args.do_reduce_labels else base_person_label_id
+
     train_transform_batch = partial(
-        augment_and_transform_batch, transform=train_augment_and_transform, image_processor=image_processor
+        augment_and_transform_batch,
+        transform=train_augment_and_transform,
+        image_processor=image_processor,
+        person_label_id=person_label_id,
     )
     validation_transform_batch = partial(
-        augment_and_transform_batch, transform=validation_transform, image_processor=image_processor
+        augment_and_transform_batch,
+        transform=validation_transform,
+        image_processor=image_processor,
+        person_label_id=person_label_id,
     )
 
     dataset["train"] = dataset["train"].with_transform(train_transform_batch)

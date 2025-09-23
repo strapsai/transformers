@@ -8,11 +8,19 @@ from transformers import AutoImageProcessor, Mask2FormerForUniversalSegmentation
 from glob import glob
 from tqdm import tqdm
 
-def get_person_mask(results):
-    # Find the segment ID corresponding to 'person' (assuming label ID for 'person' is 0)
+def get_person_mask(results, processor):
+    # Resolve person label id from the processor config
+    label2id = getattr(processor, 'label2id', None)
+    if not label2id:
+        # Fallback to common default if not available
+        person_label_id = 1
+    else:
+        # label2id can be dict name->id
+        person_label_id = label2id.get('person', 1)
+
     person_segment_ids = []
     for segment in results['segments_info']:
-        if segment['label_id'] == 0:  # '0' is label ID for 'person'
+        if int(segment['label_id']) == int(person_label_id):
             person_segment_ids.append(segment['id'])
 
     if not person_segment_ids:
@@ -114,7 +122,7 @@ def main(args):
             
             print(f"Found {len(results['segments_info'])} segments")
             
-            person_mask = get_person_mask(results)
+            person_mask = get_person_mask(results, processor)
 
             if person_mask is not None:
                 base_filename = os.path.basename(image_path)
